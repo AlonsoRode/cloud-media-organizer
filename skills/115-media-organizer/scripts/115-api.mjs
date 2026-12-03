@@ -339,17 +339,26 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
   async _fetchArchiveDirEntries(pickCode, pathsStr = '文件') {
     const allItems = [];
     let nextMarker = '';
+    let hasFile = undefined;
+
+    const rawPath = String(pathsStr || '文件');
+    const lastSlash = rawPath.lastIndexOf('/');
+    const parentPaths = lastSlash >= 0 ? rawPath.slice(0, lastSlash) || '文件' : rawPath;
+    const targetFileName = lastSlash >= 0 ? rawPath.slice(lastSlash + 1) : '';
 
     while (true) {
       const res = await this.session.evaluate(
         `(async () => {
           const pc = ${JSON.stringify(String(pickCode))};
-          const pathsVal = ${JSON.stringify(String(pathsStr))};
+          const pathsVal = ${JSON.stringify(parentPaths)};
+          const fileNameVal = ${JSON.stringify(targetFileName)};
           const marker = ${JSON.stringify(String(nextMarker))};
           let url =
             'https://webapi.115.com/files/extract_info?pick_code=' +
             encodeURIComponent(pc) +
-            '&file_name=&paths=' +
+            '&file_name=' +
+            encodeURIComponent(fileNameVal) +
+            '&paths=' +
             encodeURIComponent(pathsVal) +
             '&page_count=999&_=' +
             Date.now();
@@ -361,6 +370,10 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
         })()`
       );
 
+      if (hasFile === undefined && res?.data?.has_file !== undefined) {
+        hasFile = res.data.has_file;
+      }
+
       const dataList = Array.isArray(res.data)
         ? res.data
         : Array.isArray(res.data?.list)
@@ -370,9 +383,10 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
       if (!res?.state || !dataList) {
         return {
           state: false,
-          error: res?.error || res?.msg || '',
+          error: res?.error || res?.msg || res?.message || '',
           errno: res?.errno || res?.errNo || 0,
           items: [],
+          hasFile,
         };
       }
 
@@ -403,7 +417,7 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
       nextMarker = nm;
     }
 
-    return { state: true, items: allItems };
+    return { state: true, items: allItems, hasFile };
   }
 
   /**
@@ -423,10 +437,12 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
       };
     }
 
-    // 1. 先尝试直接读取已缓存的 extract_info；若尚未云端索引则提交 push_extract 并轮询
+    // 1. 先尝试直接读取已缓存的 extract_info；若尚未云端索引（含 has_file === 'false' 空缓存）则提交 push_extract 并轮询
     let rootRes = secret ? { state: false } : await this._fetchArchiveDirEntries(pickCode, '文件');
+    const needsPushExtract =
+      !rootRes.state || (rootRes.items.length === 0 && String(rootRes.hasFile) === 'false');
 
-    if (!rootRes.state) {
+    if (needsPushExtract) {
       const pushRes = await this.session.evaluate(
         `(async () => {
           const body = new URLSearchParams();
@@ -444,7 +460,7 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
       );
 
       if (!pushRes?.state) {
-        const rawErr = pushRes?.error || pushRes?.msg || '云端解析压缩包失败';
+        const rawErr = pushRes?.error || pushRes?.msg || pushRes?.message || '云端解析压缩包失败';
         const hint = /密码|secret|password/i.test(rawErr)
           ? `${rawErr}（可通过 --archive-password "<密码>" 指定解压密码）`
           : rawErr;
@@ -461,7 +477,9 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
       for (let attempt = 1; attempt <= 25; attempt += 1) {
         await sleep(750);
         rootRes = await this._fetchArchiveDirEntries(pickCode, '文件');
-        if (rootRes.state) break;
+        if (rootRes.state && (rootRes.items.length > 0 || String(rootRes.hasFile) === 'true')) {
+          break;
+        }
 
         const pollStatus = await this.session.evaluate(
           `(async () => {
@@ -474,9 +492,18 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
           })()`
         );
 
-        const errMsg = pollStatus?.error || pollStatus?.msg || pollStatus?.data?.error || '';
+        const errMsg =
+          pollStatus?.error ||
+          pollStatus?.msg ||
+          pollStatus?.message ||
+          pollStatus?.data?.error ||
+          '';
         const unzipStatus = Number(
-          pollStatus?.data?.unzip_status ?? pollStatus?.data?.extract_status ?? 0
+          pollStatus?.data?.extract_status?.unzip_status ??
+            pollStatus?.data?.unzip_status ??
+            (typeof pollStatus?.data?.extract_status === 'number'
+              ? pollStatus.data.extract_status
+              : 0)
         );
         if (!pollStatus?.state || /密码|损坏|失败|VIP|权限/i.test(errMsg) || unzipStatus < 0) {
           const finalErr =
@@ -491,6 +518,10 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
             relevantTopFiles: [],
             relevantTopDirs: [],
           };
+        }
+        if (unzipStatus === 4) {
+          rootRes = await this._fetchArchiveDirEntries(pickCode, '文件');
+          break;
         }
       }
     }
@@ -621,37 +652,51 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
     const stagingName = buildArchiveStagingName(archiveFile.name);
     const stagingFolder = await this.ensureFolder(archiveFile.parentId, stagingName);
 
-    const addRes = await this.session.evaluate(
-      `(async () => {
-        const pc = ${JSON.stringify(String(archiveFile.pickCode))};
-        const toPid = ${JSON.stringify(String(stagingFolder.cid))};
-        const sec = ${JSON.stringify(String(secret || ''))};
-        const topFiles = ${JSON.stringify(inspectRes.relevantTopFiles)};
-        const topDirs = ${JSON.stringify(inspectRes.relevantTopDirs)};
+    const submitExtract = async () =>
+      await this.session.evaluate(
+        `(async () => {
+          const pc = ${JSON.stringify(String(archiveFile.pickCode))};
+          const toPid = ${JSON.stringify(String(stagingFolder.cid))};
+          const sec = ${JSON.stringify(String(secret || ''))};
+          const topFiles = ${JSON.stringify(inspectRes.relevantTopFiles)};
+          const topDirs = ${JSON.stringify(inspectRes.relevantTopDirs)};
 
-        const body = new URLSearchParams();
-        body.set('pick_code', pc);
-        body.set('to_pid', toPid);
-        body.set('paths', '文件');
-        if (sec) body.set('secret', sec);
-        for (const f of topFiles) body.append('extract_file[]', f);
-        for (const d of topDirs) body.append('extract_dir[]', d);
+          const body = new URLSearchParams();
+          body.set('pick_code', pc);
+          body.set('to_pid', toPid);
+          body.set('paths', '文件');
+          if (sec) body.set('secret', sec);
+          for (const f of topFiles) body.append('extract_file[]', f);
+          for (const d of topDirs) body.append('extract_dir[]', d);
 
-        const resp = await fetch('https://webapi.115.com/files/add_extract_file', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-          body: body.toString(),
-        });
-        return await resp.json();
-      })()`
-    );
+          const resp = await fetch('https://webapi.115.com/files/add_extract_file', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+            body: body.toString(),
+          });
+          return await resp.json();
+        })()`
+      );
+
+    let addRes = await submitExtract();
+    for (let retry = 1; retry <= 5; retry += 1) {
+      const code = Number(addRes?.code || addRes?.errno || 0);
+      const msg = String(addRes?.error || addRes?.msg || addRes?.message || '');
+      if (addRes?.state || (code !== 51012 && !/已有文件正在解压/.test(msg))) break;
+      await sleep(2500);
+      addRes = await submitExtract();
+    }
 
     if (!addRes?.state) {
       return {
         status: 'failed',
         archive: archiveFile,
-        error: addRes?.error || addRes?.msg || '调用 115 add_extract_file 解压写入失败',
+        error:
+          addRes?.error ||
+          addRes?.msg ||
+          addRes?.message ||
+          `调用 115 add_extract_file 解压写入失败${addRes?.code ? ` (code=${addRes.code})` : ''}`,
       };
     }
 
@@ -680,13 +725,27 @@ export class Cloud115Bridge extends BaseCloudDriveBridge {
           return {
             status: 'failed',
             archive: archiveFile,
-            error: progRes?.error || progRes?.msg || '云端解压进度异常中止',
+            error: progRes?.error || progRes?.msg || progRes?.message || '云端解压进度异常中止',
           };
         }
       }
+      if (percent < 100) {
+        return {
+          status: 'failed',
+          archive: archiveFile,
+          error: `云端解压等待超时 (进度 ${percent}% < 100%)`,
+        };
+      }
     }
 
-    await sleep(500);
+    // 115 云解压任务完成通知有时早于目标文件夹文件可见，轮询等待暂存目录内文件实际落盘
+    for (let waitIdx = 0; waitIdx < 10; waitIdx += 1) {
+      const staged = await this.listDirectChildren(stagingFolder.cid).catch(() => null);
+      if (staged && (staged.files.length > 0 || staged.folders.length > 0)) {
+        break;
+      }
+      await sleep(800);
+    }
     onProgress?.(
       `已解压字幕包: "${archiveFile.name}" -> "${stagingName}" (内含字幕 ${inspectRes.subtitleEntries.length} 个` +
         (inspectRes.nestedArchiveEntries.length > 0

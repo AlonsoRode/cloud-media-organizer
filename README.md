@@ -38,7 +38,7 @@
 
 1. **本skill适用范围**：115 网盘 | 百度网盘 | 夸克网盘。
 2. **本skill适用人群**：使用网盘较多的NAS用户（飞牛、绿联、极空间等等）、使用纯网盘做影视库且有影视墙需求的用户。
-3. **本skill核心功能**：自动识别TMDB信息并以此归类、重命名资源，自动解压字幕文件进行名称匹配、自动清除整理后不必要的文件 。
+3. **本skill核心功能**：自动识别TMDB信息并以此归类、重命名资源，自动解压字幕文件进行名称匹配、支持 ASS 字幕字体精准子集化内嵌（适配电视/NAS 播放器）、自动清除整理后不必要的文件。
 4. **本skill不会收集任何隐私信息，所有的操作都在本地完成。注意：修改待用户确认后才会执行。**
 
 ---
@@ -181,6 +181,7 @@
 | 电影标准化命名 | ✅ | ✅ | ✅ | `{片名}.{年份}.{压制信息}`，如效果对比图中 |
 | 外挂字幕提取与对齐 | ✅ | ✅ | ✅ | 单字幕同名，多字幕保留 `.sc`/`.tc` 等语言标签 |
 | 字幕压缩包云端预检 & 双层云解压 | ✅ | — | — | 百度/夸克自动友好跳过压缩包，不中断主流程（可再次匹配） |
+| ASS 字体子集化内嵌（电视/NAS 专属） | ✅ | — | — | 整理完自动检测 `Fonts`+`.ass` 并提示，一键将子集字体内嵌进 `.font.ass`，不动视频 |
 | 垃圾广告清理 & 空目录清理 | ✅ | ✅ | ✅ | 全部移入回收站，保护 `.nfo`/海报/`Fonts.zip` |
 | 本地快照与 `--rollback` 一键回滚 | ✅ | ✅ | ✅ | 每次写入前落盘，支持无损还原原目录与文件名 |
 
@@ -193,6 +194,7 @@
 
 - **Node.js >= 22.0.0**
 - **Google Chrome**
+- **Python 3 + `fonttools`**（仅在使用 `--embed-fonts` 执行 ASS 字体子集化内嵌时需要，`pip install fonttools`；若本地解压 `.rar`/`.7z` 字体包建议安装 Bandizip / 7-Zip / WinRAR）
 
 ### 📥 安装方式
 
@@ -228,6 +230,8 @@ git clone https://github.com/AlonsoRode/cloud-media-organizer.git
   `帮我扫描夸克网盘当前打开的电影目录，把压缩包里的字幕提取出来并和视频同名对齐，先预览。`
 - **整理电影并规范文件夹名**：  
   `帮我整理百度网盘 "/影视/流浪地球2" 目录。`
+- **ASS 字幕字体子集化内嵌（115 网盘，电视/NAS 完美渲染特效字幕）**：  
+  `帮我把 115 网盘当前打开动画目录里的 Fonts 字体包精准子集化并内嵌进外挂 ASS 字幕，先预览。`
 
 #### 💻 2. 命令行直接调用参考
 
@@ -252,12 +256,20 @@ node skills/115-media-organizer/scripts/organizer.mjs `
   --match-subs `
   --path "<目标网盘目录>"
 
-# 4. 运行内置单元测试
+# 4. ASS 字幕字体子集化内嵌 (--embed-fonts，仅 115 网盘，不动原视频与原字幕)
+node skills/115-media-organizer/scripts/organizer.mjs `
+  --drive 115 `
+  --embed-fonts `
+  --font-lang all `
+  --path "<目标动画网盘目录>"
+# 确认预览后追加 --execute --cid "<目录ID>" 执行
+
+# 5. 运行内置单元测试
 cd skills/115-media-organizer/scripts
 npm test
 ```
 
-更多 CLI 参数（`--sp-map`、`--trust-sp-num`、`--clean-ads`、`--rollback`、`--clean-snapshots` 等）详见 [SKILL.md](./skills/115-media-organizer/SKILL.md)。
+更多 CLI 参数（`--embed-fonts`、`--font-lang`、`--sp-map`、`--trust-sp-num`、`--clean-ads`、`--rollback`、`--clean-snapshots` 等）详见 [SKILL.md](./skills/115-media-organizer/SKILL.md)。
 
 ---
 
@@ -268,6 +280,8 @@ npm test
   A：目前自动云解压仅支持 **115 网盘**；百度网盘和夸克网盘可自动穿透多层已解压文件夹提取与对齐外挂字幕，遇压缩包会友好提示跳过，不中断整理流程，但可以二次对话进行解压缩匹配。
 - **Q：改名或移动错了怎么办？**  
   A：默认不传 `--execute` 时不会写入任何修改；正式执行前会自动生成回滚快照到系统本地缓存目录，可通过 `--rollback "<快照json路径>"` 一键还原目录与文件名。
+- **Q：ASS 字体子集化内嵌（`--embed-fonts`）会修改我的原视频或原字幕吗？**  
+  A：完全不会。该功能只会在本地临时目录按单集实际用到的字形裁剪字体，并写入 ASS 规范的 `[Fonts]` 区块生成新文件 `<原字幕名>.font.ass` 上传回同目录，**原视频与原 `.ass` 字幕均完好保留**；处理结束后本地临时目录会自动清理销毁。若遇 >195MB 超大字体压缩包，会自动走 115 云解压临时目录分文件拉取并在完成后将临时目录移入回收站。
 - **Q：在共用电脑使用完，如何清理本地登录态与快照？**  
   A：运行 `node skills/115-media-organizer/scripts/organizer.mjs --clean-snapshots` 可清空全部历史快照；如需清理登录态，关闭弹出的调试 Chrome 并删除 `%LOCALAPPDATA%\cloud-media-organizer\chrome-profile`（macOS/Linux 为 `~/.cache/cloud-media-organizer/chrome-profile`）即可。
 

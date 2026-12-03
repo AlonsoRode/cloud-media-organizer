@@ -7,10 +7,13 @@ rollback-*.json
 latest-dry-run-*.json
 latest-movie-dry-run-*.json
 latest-sub-match-*.json
+font-embed-*/
 
-# Node 与系统临时文件
+# Node / Python 与系统临时文件
 node_modules/
 npm-debug.log*
+__pycache__/
+*.py[cod]
 *.log
 *.png
 *.jpg

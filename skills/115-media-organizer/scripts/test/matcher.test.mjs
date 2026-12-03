@@ -657,6 +657,68 @@ test('standardizes season folder names to Season 01 / Specials by default across
   assert.equal(customSeasonNamePlan.plannedItems[0].targetFolderName, '无头骑士异闻录×2');
 });
 
+test('does not misclassify per-episode release subfolders (e.g. Show.S01E01..E08) as multi-arc seasons', () => {
+  const s1 = {
+    seasonNumber: 1,
+    seasonTitle: 'Miniseries',
+    canonicalFolderName: 'Miniseries',
+    episodeCount: 8,
+    year: 2026,
+    globalStart: 1,
+    globalEnd: 8,
+    cours: [],
+  };
+  const tmdbMeta = {
+    showTitle: '幻视任务',
+    originalTitle: 'VisionQuest',
+    year: 2026,
+    totalRegularEpisodes: 8,
+    regularSeasons: [s1],
+    allSeasons: [s1],
+    specialSeason: null,
+  };
+
+  // Deliberately unsorted scan order (like cloud drive directory listing)
+  const scanOrder = [7, 6, 8, 5, 4, 2, 3, 1];
+  const files = scanOrder.map((ep) => {
+    const folder = `VisionQuest.S01E0${ep}.MULTi.HDR.DV.2160p.WEB.H265-SUPPLY`;
+    return {
+      id: `v-${ep}`,
+      parentId: `d-${ep}`,
+      parentFolderName: folder,
+      relativeDir: folder,
+      name: `VisionQuest.S01E0${ep}.MULTi.HDR.DV.2160p.WEB.H265-SUPPLY.mkv`,
+      size: 4000000000,
+    };
+  });
+
+  const plan = buildOrganizationPlan({ files, tmdbMeta });
+  assert.equal(plan.reclassification.isMismatched, false);
+  assert.equal(plan.conflicts.length, 0);
+  assert.equal(plan.plannedItems.length, 8);
+  for (const ep of scanOrder) {
+    const item = plan.plannedItems.find((x) => x.id === `v-${ep}`);
+    assert.equal(item.seasonNumber, 1);
+    assert.equal(item.epStart, ep);
+    assert.equal(item.targetFolderName, 'Season 01');
+  }
+});
+
+test('parses SE01..SE08 episode markers (e.g. Our Planet SE01..SE08) cleanly', () => {
+  const tok = parseEpisodeToken('我们的星球.Our.Planet.2019.NETFLIX.HEVC.2160P.ENGLISH.CHS.SE01 我们的星球.mkv');
+  assert.deepEqual(tok, { kind: 'global_episode', epStart: 1, epEnd: 1 });
+  const tok8 = parseEpisodeToken('我们的星球.Our.Planet.2019.NETFLIX.HEVC.2160P.ENGLISH.CHS.SE08 森林.mkv');
+  assert.deepEqual(tok8, { kind: 'global_episode', epStart: 8, epEnd: 8 });
+});
+
+test('parses dot-separated Special.1 / Special.2 markers cleanly', () => {
+  const sp1 = parseEpisodeToken('BBC.Human.Planet.2011.Special.1.BluRay.1080p-ALT.mkv');
+  assert.deepEqual(sp1, { kind: 'special', season: 0, epStart: 1, epEnd: 1 });
+  const sp2 = parseEpisodeToken('BBC.Human.Planet.2011.Special.2.BluRay.1080p-ALT.mkv');
+  assert.deepEqual(sp2, { kind: 'special', season: 0, epStart: 2, epEnd: 2 });
+});
+
+
 
 
 

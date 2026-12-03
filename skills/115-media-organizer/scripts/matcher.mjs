@@ -271,7 +271,7 @@ export function parseEpisodeToken(filename, showTitle = '') {
   }
 
   const spMatch = cleaned.match(
-    /(?:^|[\s._\-\[(（【])(?:SP|OVA|OAD|Special|特别篇|特別篇|番外篇?|总集篇|總集篇)\s*(?:第\s*)?(\d{1,3})(?:\s*[集话話期卷])?(?:$|[\s._\-\])）】:])/i
+    /(?:^|[\s._\-\[(（【])(?:SP|OVA|OAD|Special|特别篇|特別篇|番外篇?|总集篇|總集篇)[\s._-]*(?:第\s*)?(\d{1,3})(?:\s*[集话話期卷])?(?:$|[\s._\-\])）】:])/i
   );
   if (spMatch) {
     const ep = Number(spMatch[1]);
@@ -286,7 +286,7 @@ export function parseEpisodeToken(filename, showTitle = '') {
   }
 
   const epPrefixMatch = cleaned.match(
-    /(?:^|[\s._\-\[])EP?\.?\s*(\d{1,4})(?:\s*[-~]\s*EP?\.?\s*(\d{1,4}))?(?:v\d)?(?:$|[\s._\-\]])/i
+    /(?:^|[\s._\-\[])(?:S?E|EP)\.?\s*(\d{1,4})(?:\s*[-~]\s*(?:S?E|EP)\.?\s*(\d{1,4}))?(?:v\d)?(?:$|[\s._\-\]])/i
   );
   if (epPrefixMatch) {
     const epStart = Number(epPrefixMatch[1]);
@@ -1693,7 +1693,8 @@ export function buildSubfolderReclassificationMap(parsedVideos, tmdbMeta) {
   const specialSlack = tmdbMeta?.specialSeason ? 2 : 0;
 
   // 严格判定：本地正片子目录是否已经与 TMDB 季度 1:1 标准对齐
-  const seenExplicitSeasons = new Set();
+  // （兼容按单集拆分子目录的场景，如 Show.S01E01/..Show.S01E08/，前提是各子目录内文件均已带不重叠的 SxxExx 显式集号且未超出该季容量）
+  const groupsByExplicitSeason = new Map();
   let isAlreadyAligned = true;
   for (const g of regularGroups) {
     if (g.explicitSeason === null || g.explicitSeason < 1 || g.courIndex !== null) {
@@ -1705,11 +1706,10 @@ export function buildSubfolderReclassificationMap(parsedVideos, tmdbMeta) {
       isAlreadyAligned = false;
       break;
     }
-    if (seenExplicitSeasons.has(g.explicitSeason)) {
-      isAlreadyAligned = false;
-      break;
+    if (!groupsByExplicitSeason.has(g.explicitSeason)) {
+      groupsByExplicitSeason.set(g.explicitSeason, []);
     }
-    seenExplicitSeasons.add(g.explicitSeason);
+    groupsByExplicitSeason.get(g.explicitSeason).push(g);
 
     if (
       g.rawRegCount > ts.episodeCount + specialSlack ||
@@ -1717,6 +1717,40 @@ export function buildSubfolderReclassificationMap(parsedVideos, tmdbMeta) {
     ) {
       isAlreadyAligned = false;
       break;
+    }
+  }
+
+  if (isAlreadyAligned) {
+    for (const [sNum, sGroups] of groupsByExplicitSeason.entries()) {
+      if (sGroups.length <= 1) continue;
+      const ts = tmdbSeasonByNum.get(sNum);
+      const seenEps = new Set();
+      let disjointExplicitSeasonEps = true;
+      for (const g of sGroups) {
+        for (const rv of g.regularVideos) {
+          if (rv.token?.kind !== 'season_episode' || rv.token.season !== sNum) {
+            disjointExplicitSeasonEps = false;
+            break;
+          }
+          if (rv.token.epEnd > ts.episodeCount + specialSlack) {
+            disjointExplicitSeasonEps = false;
+            break;
+          }
+          for (let e = rv.token.epStart; e <= rv.token.epEnd; e += 1) {
+            if (seenEps.has(e)) {
+              disjointExplicitSeasonEps = false;
+              break;
+            }
+            seenEps.add(e);
+          }
+          if (!disjointExplicitSeasonEps) break;
+        }
+        if (!disjointExplicitSeasonEps) break;
+      }
+      if (!disjointExplicitSeasonEps) {
+        isAlreadyAligned = false;
+        break;
+      }
     }
   }
 

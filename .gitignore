@@ -5,10 +5,13 @@ snapshots/
 *.snapshot.json
 rollback-*.json
 latest-*.json
+font-embed-*/
 
-# Node 与系统临时文件
+# Node / Python 与系统临时文件
 node_modules/
 npm-debug.log*
+__pycache__/
+*.py[cod]
 *.log
 .env
 .env.*

@@ -39,6 +39,11 @@ import {
   SUBTITLE_EXTENSIONS,
   VIDEO_EXTENSIONS,
 } from './matcher.mjs';
+import {
+  detectFontAndAssResources,
+  formatFontEmbedPrompt,
+  run115FontEmbeddingWorkflow,
+} from './font-embedder.mjs';
 
 const REAL_SCRIPT_PATH = fsSync.realpathSync(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(path.dirname(REAL_SCRIPT_PATH), '..');
@@ -152,6 +157,8 @@ function parseCliOptions() {
       'match-subs': { type: 'boolean', default: false },
       'subs-only': { type: 'boolean', default: false },
       'align-subs': { type: 'boolean', default: false },
+      'embed-fonts': { type: 'boolean', default: false },
+      'font-lang': { type: 'string', default: 'all' },
       'dry-run': { type: 'boolean', default: false },
       execute: { type: 'boolean', default: false },
       rollback: { type: 'string' },
@@ -262,6 +269,8 @@ function parseCliOptions() {
     searchKeyword: values.search ? String(values.search) : null,
     tmdbSearchOnly: values['tmdb-search'] ? String(values['tmdb-search']).trim() : null,
     matchSubs: Boolean(values['match-subs'] || values['subs-only'] || values['align-subs']),
+    embedFonts: Boolean(values['embed-fonts']),
+    fontLang: String(values['font-lang'] || 'all').toLowerCase().trim(),
     dryRun: dryRunRequested || !executeRequested,
     execute: executeRequested,
     rollbackFile: values.rollback ? String(values.rollback) : null,
@@ -334,7 +343,12 @@ function printHelp() {
      --rename-folder              将剧集/电影主目录同步重命名为标准格式（默认 "片名（年份）"）
      --tmdb-season-names          显式使用 TMDB 官方季名称命名季度目录 (注意：极空间/飞牛建议使用默认 Season 01)
 
-  6. 辅助检索与运维命令:
+  6. ASS 字幕字体子集化与内嵌模式 (--embed-fonts，115网盘，适配电视/绿联/极空间/飞牛):
+     [预览] node organizer.mjs --drive 115 --embed-fonts --path "根目录/云下载/目标动画目录"
+     [执行] node organizer.mjs --drive 115 --embed-fonts --font-lang all --execute --cid "<目录id>"
+     * --font-lang <all|sc|tc>     指定处理的字幕语言轨道（默认 all，可选 sc 仅简体 / tc 仅繁体）
+
+  7. 辅助检索与运维命令:
      --tmdb-search "<片名 [年份]>"   单独在 TMDB 搜索剧集或电影候选列表
      --search "<关键词>"             按关键词搜索当前网盘目录并输出候选完整路径与标识
      --rollback "<快照json路径>"     根据本地快照一键还原文件名与原始目录
@@ -1075,9 +1089,9 @@ async function main() {
       return;
     }
 
-    if (!opts.matchSubs && !opts.tmdbUrl && !opts.tmdbQuery) {
+    if (!opts.matchSubs && !opts.embedFonts && !opts.tmdbUrl && !opts.tmdbQuery) {
       throw new Error(
-        '缺少必选参数：请传 --match-subs 执行独立外挂字幕对齐，或传 --tmdb-query "<剧名>" / --tmdb-url "<链接>" 执行 TMDB 分季整理（可传 --help 查看完整用法）'
+        '缺少必选参数：请传 --match-subs 执行独立外挂字幕对齐、--embed-fonts 执行 ASS 字体子集化内嵌，或传 --tmdb-query "<剧名>" / --tmdb-url "<链接>" 执行 TMDB 分季整理（可传 --help 查看完整用法）'
       );
     }
 
@@ -1103,6 +1117,27 @@ async function main() {
     }
 
     const safeFileCid = sanitizeCidForFilename(targetCid);
+
+    // 分支 0：独立 ASS 字幕字体子集化内嵌模式 (--embed-fonts)
+    if (opts.embedFonts) {
+      const effectiveDepth = Math.max(opts.maxDepth, 6);
+      console.log(
+        `正在穿透扫描 ${bridge.driveLabel} 目标目录中的字体资源与外挂 ASS 字幕 (id=${targetCid}, maxDepth=${effectiveDepth}) ...`
+      );
+      const treeInfo = await bridge.scanTargetResourceTree(targetCid, {
+        maxSubfolderDepth: effectiveDepth,
+        includeSeasonFolders: true,
+      });
+      await run115FontEmbeddingWorkflow({
+        bridge,
+        session,
+        treeInfo,
+        runtimeRootDir: RUNTIME_ROOT_DIR,
+        fontLang: opts.fontLang,
+        dryRun: opts.dryRun,
+      });
+      return;
+    }
 
     // 分支 A：独立外挂字幕解压、多层提取与同目录名称对齐模式 (--match-subs)
     if (opts.matchSubs) {
@@ -1148,6 +1183,11 @@ async function main() {
         subPlan,
       });
       console.log(`完整字幕配对明细已保存至: ${latestSubPlanFile}`);
+
+      const fontCheck = detectFontAndAssResources(effectiveFiles, { fontLang: opts.fontLang });
+      if (fontCheck.eligible) {
+        console.log(formatFontEmbedPrompt(fontCheck, { driveType: bridge.driveType, cid: treeInfo.rootCid }));
+      }
 
       if (opts.dryRun) {
         console.log(`\n当前为 Dry-Run 预览模式，未对 ${bridge.driveLabel} 发起任何写入修改。`);
@@ -1291,6 +1331,9 @@ async function main() {
         console.log(`本地回滚快照: "${rollbackFile}"`);
       }
       console.log('============================================================\n');
+      if (fontCheck.eligible && fontCheck.pendingAssFiles.length > 0) {
+        console.log(formatFontEmbedPrompt(fontCheck, { driveType: bridge.driveType, cid: treeInfo.rootCid }));
+      }
       return;
     }
 
@@ -1390,6 +1433,11 @@ async function main() {
         plan,
       });
       console.log(`完整规划明细已保存至: ${latestPlanFile}`);
+
+      const movieFontCheck = detectFontAndAssResources(effectiveFiles, { fontLang: opts.fontLang });
+      if (movieFontCheck.eligible) {
+        console.log(formatFontEmbedPrompt(movieFontCheck, { driveType: bridge.driveType, cid: treeInfo.rootCid }));
+      }
 
       if (opts.dryRun) {
         console.log(`\n当前为 Dry-Run 预览模式，未对 ${bridge.driveLabel} 发起任何写入修改。`);
@@ -1516,6 +1564,9 @@ async function main() {
         console.log(`本地回滚快照: "${rollbackFile}"`);
       }
       console.log('============================================================\n');
+      if (movieFontCheck.eligible && movieFontCheck.pendingAssFiles.length > 0) {
+        console.log(formatFontEmbedPrompt(movieFontCheck, { driveType: bridge.driveType, cid: finalRootCid }));
+      }
       return;
     }
 
@@ -1631,6 +1682,11 @@ async function main() {
       plan,
     });
     console.log(`完整映射明细已保存至: ${latestPlanFile}`);
+
+    const showFontCheck = detectFontAndAssResources(effectiveFiles, { fontLang: opts.fontLang });
+    if (showFontCheck.eligible) {
+      console.log(formatFontEmbedPrompt(showFontCheck, { driveType: bridge.driveType, cid: treeInfo.rootCid }));
+    }
 
     if (opts.dryRun) {
       console.log(`\n当前为 Dry-Run 预览模式，未对 ${bridge.driveLabel} 发起任何写入修改。`);
@@ -1804,6 +1860,9 @@ async function main() {
     );
     console.log(`本地回滚快照: "${rollbackFile}"`);
     console.log('============================================================\n');
+    if (showFontCheck.eligible && showFontCheck.pendingAssFiles.length > 0) {
+      console.log(formatFontEmbedPrompt(showFontCheck, { driveType: bridge.driveType, cid: finalRootCid }));
+    }
   } finally {
     await session.close().catch(() => {});
     await cdpManager.close().catch(() => {});

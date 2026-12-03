@@ -1,7 +1,7 @@
 ---
 name: 115-media-organizer
 description: >-
-  Organizes TV/anime seasons, re-classifies mismatched local arc/split-cour folders (e.g. 承/转/结, Part 1/2, multi-arc seasons) to match TMDB's official season structure, semantically matches Special/SP/OVA episodes against TMDB Season 0 episode titles & overview descriptions, batch-renames media files (100% compatible with UGREEN 绿联影视中心, ZSpace 极空间极影视, and fnOS 飞牛影视), decompresses subtitle archives (.zip, .rar, .7z, nested packs; 115 Cloud Drive only), extracts subtitles from multi-layer nested folders, and aligns external subtitle filenames (.ass, .srt, .ssa, .sup, .vtt) to match video files inside 115 Cloud Drive (115网盘), Baidu Netdisk (百度网盘), and Quark Cloud Drive (夸克网盘) via Chrome Remote Debugging Protocol (CDP). Supports standalone subtitle-to-video matching (--match-subs, for movies and existing TV folders without changing video names) as well as automatic TMDB search by show/movie name (--tmdb-query) and direct TMDB URLs. Use this skill whenever the user asks to unpack/extract/match/rename subtitles to videos, re-classify mismatched season/arc folders or Special (SP/OVA) episodes according to TMDB, organize into season folders, or batch-rename media in 115 Cloud Drive, Baidu Netdisk, or Quark Cloud Drive.
+  Organizes TV/anime seasons, re-classifies mismatched local arc/split-cour folders (e.g. 承/转/结, Part 1/2, multi-arc seasons) to match TMDB's official season structure, semantically matches Special/SP/OVA episodes against TMDB Season 0 episode titles & overview descriptions, batch-renames media files (100% compatible with UGREEN 绿联影视中心, ZSpace 极空间极影视, and fnOS 飞牛影视), decompresses subtitle archives (.zip, .rar, .7z, nested packs; 115 Cloud Drive only), extracts subtitles from multi-layer nested folders, aligns external subtitle filenames (.ass, .srt, .ssa, .sup, .vtt) to match video files, and subsets & embeds external font packs (.ttf/.otf/.ttc or Fonts.rar/.7z/.zip) directly into .ass subtitles ([Fonts] UUEncode) for TV/NAS players that cannot install custom fonts inside 115 Cloud Drive (115网盘), Baidu Netdisk (百度网盘), and Quark Cloud Drive (夸克网盘) via Chrome Remote Debugging Protocol (CDP). Supports standalone subtitle-to-video matching (--match-subs), standalone ASS font subsetting & embedding (--embed-fonts), automatic TMDB search by show/movie name (--tmdb-query), and direct TMDB URLs. Use this skill whenever the user asks to unpack/extract/match/rename subtitles to videos, embed/subset fonts into ASS subtitles for TV/NAS playback, re-classify mismatched season/arc folders or Special (SP/OVA) episodes according to TMDB, organize into season folders, or batch-rename media in 115 Cloud Drive, Baidu Netdisk, or Quark Cloud Drive.
 ---
 
 # Multi-Cloud Media Season Organizer & Subtitle Aligner (115 / Baidu / Quark + TMDB + Chrome CDP)
@@ -38,6 +38,10 @@ Automates core media organization workflows across **115 Cloud Drive (`115`, 115
 6. **Automatic Ad & Junk File Purge (`--clean-ads`)**:
    - Accurately detects website promotional graphics (`.png`/`.jpg`), spam documents (`.doc`/`.txt`), and fake advertising video samples (< 5MB without episode tokens).
    - Moves them directly to the cloud drive's Recycle Bin (safe, non-destructive, restorable) to avoid cluttering folders and disrupting NAS scrapers.
+7. **Post-Organization Font + ASS Proactive Check (`--embed-fonts`)**:
+   - **Always execute resource naming/season organization FIRST**, then check the organizer output for **`【检测到字体资源 + 外挂 ASS 字幕】`**.
+   - Whenever a resource contains both font files/archives (`.ttf`/`.otf`/`.ttc` or `Fonts.rar`/`.7z`/`.zip`) AND external `.ass` subtitles (with pending non-`.font.ass` tracks), **proactively ask the user whether to subset and embed those fonts directly into the `.ass` subtitles** (`[Fonts]` UUEncode -> `<stem>.font.ass`, zero video modification, original `.ass` preserved) so TV / UGREEN / ZSpace / fnOS players render anime effects identically to PC.
+   - Only run `--embed-fonts --execute` after the user explicitly confirms.
 
 ## Standard Execution Workflows
 
@@ -120,12 +124,36 @@ Automates core media organization workflows across **115 Cloud Drive (`115`, 115
      --cid "<CONFIRMED_ID_OR_PATH>"
    ```
 
+### Workflow E: ASS Font Subsetting & Embedding for TV/NAS Playback (`--embed-fonts`, 115 Cloud Drive)
+
+When a resource has font files/archives (`Fonts.rar`/`.7z`/`.zip` or `.ttf`/`.otf`/`.ttc`) and external `.ass` subtitles:
+
+1. **Dry-Run Preview**:
+   ```powershell
+   node "<path-to-skill>/scripts/organizer.mjs" `
+     --drive 115 `
+     --embed-fonts `
+     --font-lang "<all|sc|tc>" `
+     --path "<CLOUD_FOLDER_PATH>"
+   ```
+2. **Execute after User Approval** (downloads fonts & `.ass` strictly inside the authenticated browser sandbox, subsets only used glyphs with deterministic ASCII family names, writes verified ASS `[Fonts]` UUEncode blocks to `<stem>.font.ass`, uploads back to each episode's folder, and verifies sizes):
+   ```powershell
+   node "<path-to-skill>/scripts/organizer.mjs" `
+     --drive 115 `
+     --embed-fonts `
+     --font-lang "<all|sc|tc>" `
+     --execute `
+     --cid "<CONFIRMED_ID_OR_PATH>"
+   ```
+
 ## CLI & Naming Pattern Reference
 
 | Parameter | Default | Description & Examples |
 | :--- | :--- | :--- |
 | `--drive` | `"auto"` | Target cloud drive: `auto`, `115` (115网盘), `baidu` (百度网盘), or `quark` (夸克网盘). |
 | `--match-subs` | `false` | Standalone subtitle mode: unpacks subtitle archives (115), extracts from multi-layer folders, moves into video folder & aligns names. |
+| `--embed-fonts` | `false` | Subsets font files/archives and embeds them into external `.ass` subtitles (`<stem>.font.ass`) for TV/NAS playback without touching video files (115 only). |
+| `--font-lang` | `"all"` | Language filter for `--embed-fonts`: `all` (default), `sc` (Simplified Chinese / default), or `tc` (Traditional Chinese). |
 | `--dry-run` | automatic | Explicit read-only preview; cannot be combined with `--execute`. Omitting `--execute` also selects preview mode. |
 | `--sp-map` | `""` | Explicit Special episode mapping override, e.g., `--sp-map "SP01=S00E04,SP02=S00E09"`. |
 | `--trust-sp-num` | `false` | Forces sequential `SP01 -> S00E01` mapping even when filenames lack descriptive keywords and local SP count differs from TMDB Season 0 count. |

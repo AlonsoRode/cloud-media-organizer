@@ -73,7 +73,7 @@ export function validateChromeInitialUrls(initialUrls = []) {
 export function buildWindowsStartChromeScript(chromeExe, args = []) {
   const quotePs = (val) => `'${String(val).replace(/'/g, "''")}'`;
   const argLiterals = args.map((a) => quotePs(a)).join(', ');
-  return `Start-Process -FilePath ${quotePs(chromeExe)} -ArgumentList @(${argLiterals})`;
+  return `Start-Process -FilePath ${quotePs(chromeExe)} -ArgumentList @(${argLiterals}) -WindowStyle Normal`;
 }
 
 export async function checkCdpAlive(port = 9222) {
@@ -123,12 +123,19 @@ export async function ensureDebugChrome({
   ];
 
   let taskName = null;
+  let psLauncherPath = null;
   let launchedViaTask = false;
   if (process.platform === 'win32') {
     try {
       const psScript = buildWindowsStartChromeScript(chromeExe, args);
-      const encodedCmd = Buffer.from(psScript, 'utf16le').toString('base64');
+      const candidateLauncher = path.join(profileDir, `launch-chrome-${safePort}.ps1`);
+      if (/["\r\n]/.test(candidateLauncher)) {
+        throw new Error('Unsafe character in profileDir path');
+      }
+      psLauncherPath = candidateLauncher;
+      fs.writeFileSync(psLauncherPath, psScript, 'utf8');
       taskName = `AGY_Chrome_${safePort}`;
+      const trCommand = `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${psLauncherPath}"`;
       execFileSync(
         'schtasks.exe',
         [
@@ -136,7 +143,7 @@ export async function ensureDebugChrome({
           '/tn',
           taskName,
           '/tr',
-          `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encodedCmd}`,
+          trCommand,
           '/sc',
           'once',
           '/st',
@@ -173,6 +180,11 @@ export async function ensureDebugChrome({
     if (taskName) {
       try {
         execFileSync('schtasks.exe', ['/delete', '/tn', taskName, '/f'], { stdio: 'ignore' });
+      } catch {}
+    }
+    if (psLauncherPath) {
+      try {
+        fs.rmSync(psLauncherPath, { force: true });
       } catch {}
     }
   }

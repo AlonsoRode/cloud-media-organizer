@@ -59,6 +59,7 @@ test('help command uses the installed script path without browser startup', () =
   assert.match(result.stdout, /--sp-map/);
   assert.match(result.stdout, /CLOUD_MEDIA_ARCHIVE_PASSWORD/);
   assert.match(result.stdout, /--clean-snapshots/);
+  assert.match(result.stdout, /--embed-fonts/);
 });
 
 test('normalizes multi-drive provider names and Baidu Netdisk paths', async () => {
@@ -207,4 +208,48 @@ test('prunes old snapshots and supports --clean-snapshots CLI flag', async () =>
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('detectFontAndAssResources identifies font packs, external ASS tracks, and embedded idempotency', async () => {
+  const { detectFontAndAssResources, buildEmbeddedAssName, formatFontEmbedPrompt } = await import(
+    '../font-embedder.mjs'
+  );
+
+  assert.equal(buildEmbeddedAssName('Show.S01E01.sc.ass'), 'Show.S01E01.sc.font.ass');
+  assert.equal(buildEmbeddedAssName('Show.S01E01.sc.font.ass'), 'Show.S01E01.sc.font.ass');
+
+  const files = [
+    { id: '1', parentId: '100', name: 'Fonts.7z', size: 30 * 1024 * 1024, relativeDir: 'Extras/Fonts' },
+    { id: '2', parentId: '200', name: 'Show.S01E01.sc.ass', relativeDir: 'Season 01' },
+    { id: '3', parentId: '200', name: 'Show.S01E01.sc.font.ass', relativeDir: 'Season 01' },
+    { id: '4', parentId: '200', name: 'Show.S01E01.tc.ass', relativeDir: 'Season 01' },
+    { id: '5', parentId: '200', name: 'Show.S01E02.sc.ass', relativeDir: 'Season 01' },
+  ];
+
+  const allRes = detectFontAndAssResources(files, { fontLang: 'all' });
+  assert.equal(allRes.eligible, true);
+  assert.equal(allRes.fontArchives.length, 1);
+  assert.equal(allRes.allAssFiles.length, 3);
+  assert.equal(allRes.alreadyEmbeddedAssFiles.length, 1);
+  assert.equal(allRes.pendingAssFiles.length, 2);
+
+  const scRes = detectFontAndAssResources(files, { fontLang: 'sc' });
+  assert.equal(scRes.filteredAssFiles.length, 2);
+  assert.equal(scRes.pendingAssFiles.length, 1);
+  assert.equal(scRes.pendingAssFiles[0].name, 'Show.S01E02.sc.ass');
+
+  const promptText = formatFontEmbedPrompt(allRes, { driveType: '115', cid: '999' });
+  assert.match(promptText, /检测到字体资源 \+ 外挂 ASS 字幕/);
+  assert.match(promptText, /--embed-fonts --execute --cid "999"/);
+});
+
+test('sanitizeLocalPathSegment strips path traversal and illegal filename characters', async () => {
+  const { sanitizeLocalPathSegment } = await import('../font-embedder.mjs');
+  assert.equal(sanitizeLocalPathSegment('Show.S01E01.sc.ass'), 'Show.S01E01.sc.ass');
+  const escaped = sanitizeLocalPathSegment('../../evil.ass');
+  assert.equal(escaped, '____evil.ass');
+  assert.equal(escaped.includes('..') || escaped.includes('/') || escaped.includes('\\'), false);
+  assert.equal(sanitizeLocalPathSegment('..', 'fallback'), 'fallback');
+  assert.equal(sanitizeLocalPathSegment('a/b\\c:d*e?f.ass'), 'a_b_c_d_e_f.ass');
+});
+
 
