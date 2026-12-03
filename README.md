@@ -10,8 +10,7 @@
     <a href="#preview">整理效果</a> ·
     <a href="#features">核心功能</a> ·
     <a href="./skills/115-media-organizer/SKILL.md">使用文档</a> ·
-    <a href="#faq">常见问题</a> ·
-    <a href="#sponsor">赞赏支持</a>
+    <a href="#faq">常见问题</a>
   </p>
   <p align="center">
     <strong>简体中文</strong>
@@ -284,30 +283,6 @@ npm test
   A：完全不会。该功能只会在本地临时目录按单集实际用到的字形裁剪字体，并写入 ASS 规范的 `[Fonts]` 区块生成新文件 `<原字幕名>.font.ass` 上传回同目录，**原视频与原 `.ass` 字幕均完好保留**；处理结束后本地临时目录会自动清理销毁。若遇 >195MB 超大字体压缩包，会自动走 115 云解压临时目录分文件拉取并在完成后将临时目录移入回收站。
 - **Q：在共用电脑使用完，如何清理本地登录态与快照？**  
   A：运行 `node skills/115-media-organizer/scripts/organizer.mjs --clean-snapshots` 可清空全部历史快照；如需清理登录态，关闭弹出的调试 Chrome 并删除 `%LOCALAPPDATA%\cloud-media-organizer\chrome-profile`（macOS/Linux 为 `~/.cache/cloud-media-organizer/chrome-profile`）即可。
-
----
-
-<a id="sponsor"></a>
-## ☕ 赞赏与支持
-
-本项目核心代码完全开源免费，不设任何付费功能或加密限制。  
-如果这个 Skill 帮你省下了大量手动重命名、对字幕和修复 NAS 刮削的时间，欢迎请作者喝杯咖啡 ☕，你的支持是我持续适配更多网盘和刮削规则的最大动力！
-
-<div align="center">
-<table align="center">
-  <tr>
-    <td align="center">
-      <img src="./assets/wechat-pay.png" width="150" alt="微信赞赏码" /><br />
-      <sub>微信赞赏</sub>
-    </td>
-    <td align="center">
-      <img src="./assets/alipay.png" width="150" alt="支付宝赞赏码" /><br />
-      <sub>支付宝赞赏</sub>
-    </td>
-  </tr>
-</table>
-</div>
-
 
 ---
 
